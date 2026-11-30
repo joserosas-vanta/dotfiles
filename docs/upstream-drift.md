@@ -58,6 +58,8 @@ git log --oneline --no-merges main..upstream/main
 - `.pi/guides.json` profile id/mode remains aligned (`coreplus`/`compact`), but upstream now also sets `behavior.autoCommit`.
 
 ## Change Log
+- 2026-11-24: Added the default `gsync` role: builds the Obsidian repo's gsync CLI, installs a
+  self-rebuilding PATH wrapper, and project-scoped skills for Claude Code and Pi. Fork-local.
 - 2026-11-24: Added the default `buildkite-cli` role (pinned, checksum-verified, install only when
   missing) and `rex skill setup` in the `rex` role. Fork-local.
 - 2026-11-23: Added the default `slack-vanta` role: links the Obsidian repo's Slack CLI onto PATH and

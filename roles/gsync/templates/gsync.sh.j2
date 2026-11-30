@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Managed by dotfiles (gsync role). Runs the Obsidian repo's gsync CLI, rebuilding
+# it first when any source file is newer than the last build. gsync loads compiled
+# dist/*.js under Node, so a pull that changes its source otherwise breaks commands.
+set -euo pipefail
+
+repo={{ gsync_repo | quote }}
+pkg="$repo/scripts/gsync"
+
+if [ ! -f "$pkg/dist/index.js" ] ||
+  [ -n "$(find "$pkg/src" -name '*.ts' -newer "$pkg/dist/index.js" -print -quit)" ]; then
+  if ! (cd "$repo" && pnpm --filter @vanta/gsync run build:app) >/dev/null 2>&1; then
+    echo "gsync: build failed; run: cd $repo && pnpm --filter @vanta/gsync run build:app" >&2
+    exit 1
+  fi
+fi
+
+exec "$pkg/bin/run.js" "$@"

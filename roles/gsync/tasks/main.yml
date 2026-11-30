@@ -1,0 +1,124 @@
+---
+# Sets up the Obsidian repo's gsync CLI (markdown <-> Google Docs) for agents:
+# - `gsync` on PATH, linked to the repo entrypoint.
+# - Its skills (resolve-comments, pull-from-doc) for Claude Code through the repo's
+#   plugin, and for Pi through a project-level link.
+# Both skills stay scoped to the Obsidian project on purpose: they run `npx gsync`,
+# which outside the repo resolves to an unrelated public npm package named gsync.
+# Login stays per machine: run owgsync from the Mac (the OAuth callback listens on a
+# random localhost port on the remote machine).
+- name: gsync | inspect repo package
+  ansible.builtin.stat:
+    path: "{{ gsync_repo }}/scripts/gsync/bin/run.js"
+  register: gsync_entrypoint
+  tags: [gsync]
+
+- name: gsync | explain skipped setup
+  ansible.builtin.debug:
+    msg: "{{ gsync_repo }} has no scripts/gsync; skipping gsync setup."
+  when: not gsync_entrypoint.stat.exists
+  tags: [gsync]
+
+- name: gsync | ensure link directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: '0755'
+  loop:
+    - "{{ host_user_home }}/.local/bin"
+    - "{{ gsync_repo }}/.pi/skills"
+  when: gsync_entrypoint.stat.exists
+  tags: [gsync]
+
+# gsync loads compiled dist/*.js under Node. Build it now so the skills' `npx gsync`
+# works on a fresh machine; the PATH wrapper rebuilds after pulls change the source.
+- name: gsync | build CLI when missing or older than its sources
+  ansible.builtin.shell: |
+    set -euo pipefail
+    pkg=scripts/gsync
+    if [ ! -f "$pkg/dist/index.js" ] ||
+      [ -n "$(find "$pkg/src" -name '*.ts' -newer "$pkg/dist/index.js" -print -quit)" ]; then
+      pnpm --filter @vanta/gsync run build:app >/dev/null
+      echo built
+    fi
+  args:
+    executable: /bin/bash
+    chdir: "{{ gsync_repo }}"
+  become_user: "{{ host_user }}"
+  environment:
+    HOME: "{{ host_user_home }}"
+    PATH: "{{ gsync_node_bin }}:{{ host_user_home }}/.nix-profile/bin:/usr/local/bin:/usr/bin:/bin"
+  register: gsync_build
+  changed_when: "'built' in gsync_build.stdout"
+  when: gsync_entrypoint.stat.exists
+  tags: [gsync]
+
+- name: gsync | install CLI wrapper onto PATH
+  ansible.builtin.template:
+    src: gsync.sh.j2
+    dest: "{{ host_user_home }}/.local/bin/gsync"
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: '0755'
+    follow: false  # replace an older symlink instead of writing through it
+  when: gsync_entrypoint.stat.exists
+  tags: [gsync]
+
+# Pi loads project skills from .pi/skills (recursively) once the project is trusted.
+# .pi/ is git-ignored in /workspaces repos by the git role.
+- name: gsync | link skills for Pi (project level)
+  ansible.builtin.file:
+    src: "{{ gsync_repo }}/scripts/gsync/claude-plugin/skills"
+    dest: "{{ gsync_repo }}/.pi/skills/gsync"
+    state: link
+    force: true
+    follow: false
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+  when: gsync_entrypoint.stat.exists
+  tags: [gsync]
+
+- name: gsync | list Claude Code plugins
+  ansible.builtin.command:
+    argv: [claude, plugin, list, --json]
+    chdir: "{{ gsync_repo }}"
+  become_user: "{{ host_user }}"
+  environment: &gsync_claude_env
+    HOME: "{{ host_user_home }}"
+    PATH: "{{ host_user_home }}/.nix-profile/bin:/usr/local/bin:/usr/bin:/bin"
+  register: gsync_claude_plugins
+  changed_when: false
+  failed_when: false
+  when: gsync_entrypoint.stat.exists
+  tags: [gsync]
+
+# The repo's documented install (pnpm claude:install), at local scope: the plugin
+# loads only in the Obsidian project and reads in place from the repo folder.
+- name: gsync | install Claude Code plugin for the Obsidian project
+  ansible.builtin.shell: |
+    set -e
+    claude plugin marketplace add ./scripts/gsync/claude-plugin </dev/null
+    claude plugin install gsync-plugin@gsync-local --scope local </dev/null
+  args:
+    executable: /bin/bash
+    chdir: "{{ gsync_repo }}"
+  become_user: "{{ host_user }}"
+  environment: *gsync_claude_env
+  changed_when: true
+  when:
+    - gsync_entrypoint.stat.exists
+    - gsync_claude_plugins.rc == 0
+    - >-
+      'gsync-plugin@gsync-local' not in
+      (gsync_claude_plugins.stdout | from_json | map(attribute='id') | list)
+  tags: [gsync]
+
+- name: gsync | explain skipped Claude Code plugin
+  ansible.builtin.debug:
+    msg: "claude CLI unavailable; skipped the gsync Claude Code plugin."
+  when:
+    - gsync_entrypoint.stat.exists
+    - gsync_claude_plugins.rc != 0
+  tags: [gsync]

@@ -214,6 +214,7 @@ This fork currently runs the following roles by default:
 - `zellij`
 - `rex`
 - `slack-vanta`
+- `gsync`
 - `buildkite-cli`
 - `btop`
 
@@ -311,6 +312,26 @@ idle shutdown, not manual stops or enforced runtime limits. A running watcher is
 not proof that Ona accepted activity signals: check `watcher.log` for authentication
 or API errors. Reconnection retries a watcher that has exited; no automatic retry
 service runs while disconnected. The log is append-only; rotate it manually if needed.
+
+## gsync (Google Docs from the Obsidian repo)
+
+The default `gsync` role sets up the Obsidian repo's `gsync` CLI (markdown <-> Google
+Docs) for agents. It skips machines without `gsync_repo` (default `/workspaces/obsidian`).
+
+- Builds the CLI (`pnpm --filter @vanta/gsync run build:app`, about a second). gsync
+  loads compiled `dist/*.js` under Node, so it fails without a build.
+- Installs a `~/.local/bin/gsync` wrapper that rebuilds when a source file is newer than
+  the build (after a pull), then runs the CLI.
+- Installs its skills (`resolve-comments`, `pull-from-doc`) for the Obsidian project
+  only: the repo's Claude Code plugin at local scope, and a Pi link at
+  `.pi/skills/gsync` (loads once the project is trusted in Pi). The skills run
+  `npx gsync`, which outside the repo resolves to an unrelated public npm package
+  named `gsync`, so they are deliberately not installed globally.
+
+The OAuth app credentials come from Ona (`/usr/local/secrets/gsync_google_oauth`).
+Login is per machine: run `owgsync wsN` from the Mac. gsync requests full Google Drive
+and Docs access. Mermaid diagrams render through the public kroki.io service, with the
+diagram source in the image URL; keep confidential content out of mermaid blocks.
 
 ## Buildkite CLI and the Rex agent skill
 
